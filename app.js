@@ -183,6 +183,8 @@ class ASILCalculator {
         };
         
         this.isKeyValid = false;
+        // A demo key lets people try the UI; it is never reported as verified.
+        this.isDemoMode = false;
         this.analysesCount = 0;
         this.componentsDB = COMPONENTS_DB;
         this.filteredComponents = Object.keys(this.componentsDB);
@@ -417,6 +419,7 @@ class ASILCalculator {
         if (this.apiKeyInput) {
             this.apiKeyInput.addEventListener('input', () => {
                 this.isKeyValid = false;
+                this.isDemoMode = false;
                 this.updateSaveButtonState();
                 this.clearKeyStatus();
             });
@@ -666,7 +669,8 @@ class ASILCalculator {
         }
         
         if (this.apiStatus) {
-            this.apiStatus.textContent = this.isKeyValid ? 'Connected' : 'Not Configured';
+            this.apiStatus.textContent = this.isKeyValid ? 'Connected'
+                : this.isDemoMode ? 'Demo mode (not verified)' : 'Not Configured';
         }
         
         if (this.analysesCountEl) {
@@ -688,6 +692,7 @@ class ASILCalculator {
         }
 
         this.isKeyValid = false;
+        this.isDemoMode = false;
         this.updateSaveButtonState();
         this.clearKeyStatus();
         this.updateDashboard();
@@ -709,7 +714,7 @@ class ASILCalculator {
 
     updateSaveButtonState() {
         if (this.saveSettingsBtn) {
-            this.saveSettingsBtn.disabled = !this.isKeyValid;
+            this.saveSettingsBtn.disabled = !(this.isKeyValid || this.isDemoMode);
         }
     }
 
@@ -721,14 +726,33 @@ class ASILCalculator {
             return;
         }
 
+        const provider = this.settings.provider;
+
+        if (ASILCalculator.isDemoKey(apiKey)) {
+            // Demo keys are placeholders: never sent to a provider, never "valid".
+            this.isKeyValid = false;
+            this.isDemoMode = true;
+            this.showKeyStatus('Demo mode: placeholder key, not verified with any provider', 'testing');
+            this.updateSaveButtonState();
+            return;
+        }
+
         // For testing: Log key validation attempt
-        console.log('Testing API key for provider:', this.settings.provider);
+        console.log('Testing API key for provider:', provider);
         
         this.showKeyStatus('Testing API key...', 'testing');
         if (this.testKeyBtn) this.testKeyBtn.disabled = true;
+        this.isDemoMode = false;
+
+        // Only the key and provider that were tested may be marked valid; if the
+        // user edits either while the check runs, the answer no longer applies.
+        const stillCurrent = () =>
+            (this.apiKeyInput ? this.apiKeyInput.value.trim() : '') === apiKey &&
+            this.settings.provider === provider;
 
         try {
-            const isValid = await this.validateApiKey(apiKey, this.settings.provider);
+            const isValid = await this.validateApiKey(apiKey, provider);
+            if (!stillCurrent()) return;
             this.isKeyValid = isValid;
             
             if (isValid) {
@@ -737,6 +761,7 @@ class ASILCalculator {
                 this.showKeyStatus('✗ API key is invalid or network error', 'error');
             }
         } catch (error) {
+            if (!stillCurrent()) return;
             this.isKeyValid = false;
             this.showKeyStatus(`✗ Error: ${error.message}`, 'error');
         } finally {
@@ -745,10 +770,14 @@ class ASILCalculator {
         }
     }
 
+    static isDemoKey(apiKey) {
+        return apiKey === 'demo-openai-key' || apiKey === 'demo-anthropic-key' || apiKey === 'demo-openrouter-key';
+    }
+
     async validateApiKey(apiKey, provider) {
-        // Handle demo keys
-        if (apiKey === 'demo-openai-key' || apiKey === 'demo-anthropic-key' || apiKey === 'demo-openrouter-key') {
-            return true;
+        // Demo keys are placeholders and are never confirmed as valid.
+        if (ASILCalculator.isDemoKey(apiKey)) {
+            return false;
         }
 
         try {
@@ -814,7 +843,7 @@ class ASILCalculator {
     }
 
     saveSettings() {
-        if (!this.isKeyValid) {
+        if (!this.isKeyValid && !this.isDemoMode) {
             this.showKeyStatus('Please test and validate your API key first', 'error');
             return;
         }
@@ -822,7 +851,7 @@ class ASILCalculator {
         this.settings.provider = this.providerSelect ? this.providerSelect.value : 'openai';
         this.settings.apiKey = this.apiKeyInput ? this.apiKeyInput.value.trim() : '';
         
-        this.showKeyStatus('Settings saved successfully', 'success');
+        this.showKeyStatus(this.isDemoMode ? 'Saved in demo mode (key not verified)' : 'Settings saved successfully', 'success');
         this.updateDashboard();
         
         setTimeout(() => {
